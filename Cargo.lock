@@ -156,45 +156,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "bandwhich"
-version = "0.23.1"
-dependencies = [
- "async-trait",
- "chrono",
- "clap",
- "clap-verbosity-flag",
- "clap_complete",
- "clap_mangen",
- "crossterm 0.29.0",
- "ctrlc",
- "derive_more",
- "eyre",
- "http_req",
- "insta",
- "itertools 0.14.0",
- "log",
- "netstat2",
- "once_cell",
- "packet-builder",
- "pnet",
- "pnet_base",
- "pnet_macros_support",
- "procfs",
- "ratatui",
- "regex",
- "resolv-conf",
- "rstest",
- "simplelog",
- "strum 0.27.1",
- "sysinfo",
- "thiserror 2.0.12",
- "tokio",
- "trust-dns-resolver",
- "unicode-width 0.2.0",
- "zip",
-]
-
-[[package]]
 name = "base64"
 version = "0.22.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -1504,6 +1465,45 @@ dependencies = [
  "num-derive",
  "num-traits",
  "thiserror 2.0.12",
+]
+
+[[package]]
+name = "netwatch"
+version = "0.1.0"
+dependencies = [
+ "async-trait",
+ "chrono",
+ "clap",
+ "clap-verbosity-flag",
+ "clap_complete",
+ "clap_mangen",
+ "crossterm 0.29.0",
+ "ctrlc",
+ "derive_more",
+ "eyre",
+ "http_req",
+ "insta",
+ "itertools 0.14.0",
+ "log",
+ "netstat2",
+ "once_cell",
+ "packet-builder",
+ "pnet",
+ "pnet_base",
+ "pnet_macros_support",
+ "procfs",
+ "ratatui",
+ "regex",
+ "resolv-conf",
+ "rstest",
+ "simplelog",
+ "strum 0.27.1",
+ "sysinfo",
+ "thiserror 2.0.12",
+ "tokio",
+ "trust-dns-resolver",
+ "unicode-width 0.2.0",
+ "zip",
 ]
 
 [[package]]

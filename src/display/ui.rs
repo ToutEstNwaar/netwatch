@@ -21,6 +21,8 @@ where
     state: UIState,
     ip_to_host: HashMap<IpAddr, String>,
     opts: RenderOpts,
+    pub search_active: bool,
+    pub search_query: String,
 }
 
 impl<B> Ui<B>
@@ -44,6 +46,8 @@ where
             state,
             ip_to_host: Default::default(),
             opts: opts.render_opts,
+            search_active: false,
+            search_query: String::new(),
         }
     }
     pub fn output_text(&mut self, write_to_stdout: &mut (dyn FnMut(&str) + Send)) {
@@ -99,10 +103,8 @@ where
             }
         };
 
-        // header
         write_to_stdout("Refreshing:");
 
-        // body1
         if self.opts.processes {
             output_process_data(write_to_stdout, &mut no_traffic);
         }
@@ -118,12 +120,10 @@ where
             output_adressess_data(write_to_stdout, &mut no_traffic);
         }
 
-        // body2: In case no traffic is detected
         if no_traffic {
             write_to_stdout("<NO TRAFFIC>");
         }
 
-        // footer
         write_to_stdout("");
     }
 
@@ -138,6 +138,8 @@ where
             footer: HelpText {
                 paused,
                 show_dns: self.state.show_dns,
+                search_active: self.search_active,
+                search_query: self.search_query.clone(),
             },
         };
         self.terminal
@@ -184,6 +186,16 @@ where
         ip_to_host: HashMap<IpAddr, String>,
     ) {
         self.state.update(connections_to_procs, utilization);
+        // apply search filter
+        if !self.search_query.is_empty() {
+            let query = self.search_query.to_lowercase();
+            self.state.processes.retain(|(proc_info, _)| {
+                proc_info.name.to_lowercase().contains(&query)
+            });
+            self.state.connections.retain(|(_, conn_data)| {
+                conn_data.process_name.to_lowercase().contains(&query)
+            });
+        }
         self.ip_to_host.extend(ip_to_host);
     }
     pub fn end(&mut self) {

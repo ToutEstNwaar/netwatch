@@ -1,52 +1,81 @@
 use ratatui::{
     layout::{Alignment, Rect},
-    style::{Modifier, Style},
-    text::Span,
+    style::{Color, Modifier, Style},
+    text::{Line, Span},
     widgets::Paragraph,
     Frame,
 };
 
+// btop-inspired colors
+const COLOR_KEY: Color = Color::Rgb(137, 180, 250);      // blue accent for keys
+const COLOR_DESC: Color = Color::Rgb(108, 112, 134);     // dim for descriptions
+const COLOR_BORDER: Color = Color::Rgb(98, 114, 164);
+
 pub struct HelpText {
     pub paused: bool,
     pub show_dns: bool,
+    pub search_active: bool,
+    pub search_query: String,
 }
-
-const FIRST_WIDTH_BREAKPOINT: u16 = 76;
-const SECOND_WIDTH_BREAKPOINT: u16 = 54;
-
-const TEXT_WHEN_PAUSED: &str = " Press <SPACE> to resume.";
-const TEXT_WHEN_NOT_PAUSED: &str = " Press <SPACE> to pause.";
-const TEXT_WHEN_DNS_NOT_SHOWN: &str = " (DNS queries hidden).";
-const TEXT_WHEN_DNS_SHOWN: &str = " (DNS queries shown).";
-const TEXT_TAB_TIP: &str = " Use <TAB> to rearrange tables.";
 
 impl HelpText {
     pub fn render(&self, frame: &mut Frame, rect: Rect) {
-        let pause_content = if self.paused {
-            TEXT_WHEN_PAUSED
-        } else {
-            TEXT_WHEN_NOT_PAUSED
+        if self.search_active {
+            let spans = vec![
+                Span::styled(" / ", Style::default().fg(COLOR_KEY).add_modifier(Modifier::BOLD)),
+                Span::styled("Search: ", Style::default().fg(COLOR_DESC)),
+                Span::styled(
+                    &self.search_query,
+                    Style::default().fg(Color::White).add_modifier(Modifier::BOLD),
+                ),
+                Span::styled("█", Style::default().fg(COLOR_KEY)),
+                Span::styled("  (", Style::default().fg(COLOR_DESC)),
+                Span::styled("Esc", Style::default().fg(COLOR_KEY)),
+                Span::styled(" to cancel)", Style::default().fg(COLOR_DESC)),
+            ];
+            let paragraph = Paragraph::new(Line::from(spans)).alignment(Alignment::Left);
+            frame.render_widget(paragraph, rect);
+            return;
+        }
+
+        let mut spans = vec![];
+
+        // key hints in btop style
+        let add_hint = |spans: &mut Vec<Span>, key: &'static str, desc: &'static str| {
+            spans.push(Span::styled(
+                format!(" {key}"),
+                Style::default().fg(COLOR_KEY).add_modifier(Modifier::BOLD),
+            ));
+            spans.push(Span::styled(
+                format!(" {desc} "),
+                Style::default().fg(COLOR_DESC),
+            ));
+            spans.push(Span::styled("│", Style::default().fg(COLOR_BORDER)));
         };
 
-        let dns_content = if rect.width <= FIRST_WIDTH_BREAKPOINT {
-            ""
-        } else if self.show_dns {
-            TEXT_WHEN_DNS_SHOWN
-        } else {
-            TEXT_WHEN_DNS_NOT_SHOWN
-        };
-
-        let tab_text = if rect.width <= SECOND_WIDTH_BREAKPOINT {
-            ""
-        } else {
-            TEXT_TAB_TIP
-        };
-
-        let text = Span::styled(
-            [pause_content, tab_text, dns_content].concat(),
-            Style::default().add_modifier(Modifier::BOLD),
+        add_hint(&mut spans, "q", "Quit");
+        add_hint(
+            &mut spans,
+            "Space",
+            if self.paused { "Resume" } else { "Pause" },
         );
-        let paragraph = Paragraph::new(text).alignment(Alignment::Left);
+        add_hint(&mut spans, "Tab", "Cycle");
+        add_hint(&mut spans, "/", "Search");
+
+        if rect.width > 76 {
+            let dns_text = if self.show_dns {
+                "DNS: shown"
+            } else {
+                "DNS: hidden"
+            };
+            spans.push(Span::styled(
+                format!(" {dns_text} "),
+                Style::default().fg(COLOR_DESC),
+            ));
+        }
+
+        let line = Line::from(spans);
+        let paragraph = Paragraph::new(line).alignment(Alignment::Left);
         frame.render_widget(paragraph, rect);
     }
 }

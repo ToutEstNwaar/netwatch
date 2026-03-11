@@ -4,8 +4,9 @@ use derive_more::Debug;
 use itertools::Itertools;
 use ratatui::{
     layout::{Constraint, Rect},
-    style::{Color, Style},
-    widgets::{Block, Borders, Row},
+    style::{Color, Modifier, Style},
+    text::{Line, Span},
+    widgets::{Block, BorderType, Borders, Row},
     Frame,
 };
 use unicode_width::{UnicodeWidthChar, UnicodeWidthStr};
@@ -15,20 +16,23 @@ use crate::{
     network::{display_connection_string, display_ip_or_host},
 };
 
+// btop-inspired color palette
+const COLOR_TITLE: Color = Color::Rgb(166, 209, 137);     // soft green
+const COLOR_BORDER: Color = Color::Rgb(98, 114, 164);     // muted blue-gray
+const COLOR_HEADER: Color = Color::Rgb(245, 169, 127);    // warm orange
+const COLOR_ROW_EVEN: Color = Color::Rgb(30, 30, 46);     // dark bg
+const COLOR_ROW_ODD: Color = Color::Rgb(37, 37, 55);      // slightly lighter
+const COLOR_UP: Color = Color::Rgb(243, 139, 168);        // pink/red for upload
+const COLOR_DOWN: Color = Color::Rgb(137, 180, 250);      // blue for download
+const COLOR_PROCESS: Color = Color::Rgb(203, 166, 247);   // lavender
+const COLOR_DIM: Color = Color::Rgb(108, 112, 134);       // dimmed text
+
 /// The displayed layout choice of a table.
 /// Each value in the array is the width of each column.
-///
-/// Note that this only determines how a table is displayed, not what data it contains.
-///
-/// If we intend to display different number of columns in the future,
-/// then new variants should be added.
 #[derive(Copy, Clone, Debug)]
 pub enum DisplayLayout {
-    /// Show 2 columns.
     C2([u16; 2]),
-    /// Show 3 columns.
     C3([u16; 3]),
-    /// Show 4 columns.
     C4([u16; 4]),
 }
 
@@ -68,14 +72,10 @@ impl DisplayLayout {
         self.iter().sum()
     }
 
-    /// Returns the computed actual width and the spacer width.
-    ///
-    /// See [`Table`] for layout rules.
     fn compute_actual_widths(&self, available: u16) -> (Self, u16) {
         let columns_count = self.columns_count() as u16;
         let desired_min = self.widths_sum();
 
-        // spacer max width is 2
         let spacer = if available > desired_min {
             ((available - desired_min) / (columns_count - 1)).min(2)
         } else {
@@ -83,10 +83,8 @@ impl DisplayLayout {
         };
         let available_without_spacers = available - spacer * (columns_count - 1);
 
-        // multiplier
         let m = available_without_spacers as f64 / desired_min as f64;
 
-        // remainder width is arbitrarily given to column 0
         let computed = match *self {
             Self::C2([_w0, w1]) => {
                 let w1_new = (w1 as f64 * m).trunc() as u16;
@@ -114,15 +112,9 @@ impl DisplayLayout {
     }
 }
 
-/// All data of a table.
-///
-/// If tables with different number of columns are added in the future,
-/// then new variants should be added.
 #[derive(Clone, Debug)]
 enum TableData {
-    /// A table with 3 columns.
     C3(NColsTableData<3>),
-    /// A table with 4 columns.
     C4(NColsTableData<4>),
 }
 
@@ -161,41 +153,20 @@ impl TableData {
     }
 }
 
-/// All data of a table with `C` columns.
-///
-/// Note that the number of columns here is independent of the number of columns
-/// being actually shown. If width-constrained, we might only show some of the columns.
 #[derive(Clone, Debug)]
 struct NColsTableData<const C: usize> {
-    /// The name of each column.
     column_names: [&'static str; C],
-    /// All rows of data.
     rows: Vec<[String; C]>,
-    /// Function to determine which columns to show for a given layout.
-    ///
-    /// This function should return a vector of column indices.
-    /// The indices should be less than `C`; otherwise this will cause a runtime panic.
     #[debug("Rc</* function pointer */>")]
     column_selector: Rc<ColumnSelectorFn>,
 }
 
-/// Clippy wanted me to write this. 💢
 type ColumnSelectorFn = dyn Fn(&DisplayLayout) -> Vec<usize>;
 
-/// A table displayed by bandwhich.
 #[derive(Clone, Debug)]
 pub struct Table {
     title: &'static str,
-    /// A layout mapping between minimum available width and the width of each column.
-    ///
-    /// Note that the width of each column here is the "desired minimum width".
-    ///
-    /// - Wt = available width of table
-    /// - Wd = sum of desired minimum width of each column
-    ///
-    /// - If `Wt >= Wd`, spacers with a maximum width of `2` will be inserted
-    ///   between columns; and then the columns will proportionally expand.
-    /// - If `Wt < Wd`, columns will proportionally shrink.
+    icon: &'static str,
     width_cutoffs: Vec<(u16, DisplayLayout)>,
     data: TableData,
 }
@@ -204,7 +175,8 @@ impl Table {
     pub fn create_connections_table(state: &UIState, ip_to_host: &HashMap<IpAddr, String>) -> Self {
         use DisplayLayout as D;
 
-        let title = "Utilization by connection";
+        let title = "Connections";
+        let icon = "󰛳";
         let width_cutoffs = vec![
             (0, D::C2([32, 18])),
             (80, D::C3([36, 12, 18])),
@@ -248,6 +220,7 @@ impl Table {
 
         Table {
             title,
+            icon,
             width_cutoffs,
             data: NColsTableData {
                 column_names,
@@ -261,7 +234,8 @@ impl Table {
     pub fn create_processes_table(state: &UIState) -> Self {
         use DisplayLayout as D;
 
-        let title = "Utilization by process name";
+        let title = "Processes";
+        let icon = "󰒓";
         let width_cutoffs = vec![
             (0, D::C2([16, 18])),
             (50, D::C3([16, 12, 20])),
@@ -303,6 +277,7 @@ impl Table {
 
         Table {
             title,
+            icon,
             width_cutoffs,
             data: NColsTableData {
                 column_names,
@@ -319,7 +294,8 @@ impl Table {
     ) -> Self {
         use DisplayLayout as D;
 
-        let title = "Utilization by remote address";
+        let title = "Remote Addresses";
+        let icon = "󰒍";
         let width_cutoffs = vec![
             (0, D::C2([16, 16])),
             (40, D::C2([20, 16])),
@@ -360,6 +336,7 @@ impl Table {
 
         Table {
             title,
+            icon,
             width_cutoffs,
             data: NColsTableData {
                 column_names,
@@ -370,17 +347,15 @@ impl Table {
         }
     }
 
-    /// See [`Table`] for layout rules.
     pub fn render(&self, frame: &mut Frame, rect: Rect) {
         let (computed_layout, spacer_width) = {
-            // pick the largest possible layout, constrained by the available width
             let &(_, layout) = self
                 .width_cutoffs
                 .iter()
                 .rev()
                 .find(|(cutoff, _)| rect.width > *cutoff)
-                .unwrap(); // all cutoff tables have a 0-width entry
-            layout.compute_actual_widths(rect.width)
+                .unwrap();
+            layout.compute_actual_widths(rect.width.saturating_sub(2)) // account for borders
         };
 
         let columns_to_show = self.data.column_selector()(&computed_layout);
@@ -390,20 +365,52 @@ impl Table {
             .map(|i| self.data.column_names()[i])
             .collect();
 
-        // text needs to react to column widths
+        // styled header row with warm orange
+        let header_cells: Vec<Span> = column_names
+            .iter()
+            .map(|name| {
+                Span::styled(
+                    name.to_string(),
+                    Style::default()
+                        .fg(COLOR_HEADER)
+                        .add_modifier(Modifier::BOLD),
+                )
+            })
+            .collect();
+
+        // alternating row colors like btop
         let tui_rows_iter = self
             .data
             .rows()
             .into_iter()
-            .map(|row_data| {
+            .enumerate()
+            .map(|(idx, row_data)| {
                 let shown_columns_data = columns_to_show.iter().copied().map(|i| &row_data[i]);
                 let column_widths = computed_layout.iter().copied();
-                shown_columns_data
+                let cells: Vec<Span> = shown_columns_data
                     .zip_eq(column_widths)
-                    .map(|(text, width)| truncate_middle(text, width))
-                    .collect::<Vec<_>>()
-            })
-            .map(Row::new);
+                    .enumerate()
+                    .map(|(col_idx, (text, width))| {
+                        let truncated = truncate_middle(text, width);
+                        let color = if col_idx == columns_to_show.len() - 1 {
+                            // bandwidth column: color up/down differently
+                            Color::White
+                        } else if col_idx == 0 {
+                            COLOR_PROCESS
+                        } else {
+                            COLOR_DIM
+                        };
+                        Span::styled(truncated, Style::default().fg(color))
+                    })
+                    .collect();
+
+                let bg = if idx % 2 == 0 {
+                    COLOR_ROW_EVEN
+                } else {
+                    COLOR_ROW_ODD
+                };
+                Row::new(cells).style(Style::default().bg(bg))
+            });
 
         let widths_constraints: Vec<_> = computed_layout
             .iter()
@@ -411,9 +418,31 @@ impl Table {
             .map(Constraint::Length)
             .collect();
 
+        // btop-style rounded border with colored title
+        let title_line = Line::from(vec![
+            Span::styled(
+                format!(" {} ", self.icon),
+                Style::default().fg(COLOR_TITLE).add_modifier(Modifier::BOLD),
+            ),
+            Span::styled(
+                format!("{} ", self.title),
+                Style::default().fg(COLOR_TITLE).add_modifier(Modifier::BOLD),
+            ),
+        ]);
+
+        let block = Block::default()
+            .title(title_line)
+            .borders(Borders::ALL)
+            .border_type(BorderType::Rounded)
+            .border_style(Style::default().fg(COLOR_BORDER));
+
         let table = ratatui::widgets::Table::new(tui_rows_iter, widths_constraints)
-            .block(Block::default().title(self.title).borders(Borders::ALL))
-            .header(Row::new(column_names).style(Style::default().fg(Color::Yellow)))
+            .block(block)
+            .header(
+                Row::new(header_cells)
+                    .style(Style::default().bg(Color::Rgb(24, 24, 37)))
+                    .bottom_margin(0),
+            )
             .flex(ratatui::layout::Flex::Legacy)
             .column_spacing(spacer_width);
         frame.render_widget(table, rect);
@@ -436,6 +465,29 @@ fn display_upload_and_download(
     format!("{up} / {down}")
 }
 
+/// Format upload/download as colored spans for the header
+pub fn format_bandwidth_spans(
+    uploaded: f64,
+    downloaded: f64,
+    unit_family: BandwidthUnitFamily,
+) -> Vec<Span<'static>> {
+    let up = DisplayBandwidth {
+        bandwidth: uploaded,
+        unit_family,
+    };
+    let down = DisplayBandwidth {
+        bandwidth: downloaded,
+        unit_family,
+    };
+    vec![
+        Span::styled("▲ ", Style::default().fg(COLOR_UP)),
+        Span::styled(format!("{up}"), Style::default().fg(COLOR_UP).add_modifier(Modifier::BOLD)),
+        Span::styled(" │ ", Style::default().fg(COLOR_BORDER)),
+        Span::styled("▼ ", Style::default().fg(COLOR_DOWN)),
+        Span::styled(format!("{down}"), Style::default().fg(COLOR_DOWN).add_modifier(Modifier::BOLD)),
+    ]
+}
+
 fn collect_to_unicode_width<T>(iter: impl Iterator<Item = char>, width: usize) -> T
 where
     T: FromIterator<char>,
@@ -455,7 +507,6 @@ fn truncate_middle(row: &str, max_len: u16) -> String {
         collect_to_unicode_width(row.chars(), max_len as usize)
     } else if row.width() as u16 > max_len {
         let suffix_len = (max_len as usize - ELLIPSIS.len()) / 2;
-        // remainder length arbitrarily given to prefix
         let prefix_len = max_len as usize - ELLIPSIS.len() - suffix_len;
 
         let prefix: String = collect_to_unicode_width(row.chars(), prefix_len);
