@@ -464,6 +464,12 @@ impl Table {
             .max(1.0); // avoid div by zero
 
         let last_col_idx = columns_to_show.len() - 1;
+        let last_col_width = *computed_layout.iter().last().unwrap_or(&0);
+
+        // fixed-width number region: "▲ XX.XXu ▼ XX.XXu " = ~22 chars max
+        // we use a fixed width so bars always align vertically
+        let number_region_width: u16 = if last_col_width >= 20 { 22.min(last_col_width * 2 / 3) } else { last_col_width };
+        let bar_region_width: u16 = last_col_width.saturating_sub(number_region_width);
 
         // build rows with bandwidth bars
         let tui_rows: Vec<Row> = self
@@ -486,43 +492,44 @@ impl Table {
                     .zip_eq(column_widths)
                     .enumerate()
                     .map(|(col_idx, (text, width))| {
-                        if col_idx == last_col_idx && width >= 20 {
-                            // bandwidth column: bar + numbers
-                            let bar_width = (width / 3).max(4);
-                            let text_width = width.saturating_sub(bar_width + 1);
+                        if col_idx == last_col_idx && bar_region_width >= 3 {
+                            // bandwidth column: fixed-width numbers + aligned bar
+                            let parts: Vec<&str> = text.splitn(2, " / ").collect();
 
-                            let truncated = truncate_middle(text, text_width);
-                            let mut spans = vec![
-                                Span::styled(
-                                    format!("▲ "),
-                                    Style::default().fg(COLOR_UP),
-                                ),
-                            ];
+                            let number_text = if parts.len() == 2 {
+                                format!("▲ {} ▼ {}", parts[0], parts[1])
+                            } else {
+                                format!("▲ {}", text)
+                            };
 
-                            // split up/down text
-                            let parts: Vec<&str> = truncated.splitn(2, " / ").collect();
+                            // pad to fixed width so bars align
+                            let num_display_width = number_text.width() as u16;
+                            let padding = if num_display_width < number_region_width {
+                                " ".repeat((number_region_width - num_display_width) as usize)
+                            } else {
+                                String::new()
+                            };
+
+                            let mut spans = vec![];
                             if parts.len() == 2 {
+                                spans.push(Span::styled("▲ ", Style::default().fg(COLOR_UP)));
                                 spans.push(Span::styled(
                                     parts[0].to_string(),
                                     Style::default().fg(COLOR_UP),
                                 ));
+                                spans.push(Span::styled(" ▼ ", Style::default().fg(COLOR_DOWN)));
                                 spans.push(Span::styled(
-                                    " ▼ ",
-                                    Style::default().fg(COLOR_DOWN),
-                                ));
-                                spans.push(Span::styled(
-                                    format!("{} ", parts[1]),
+                                    parts[1].to_string(),
                                     Style::default().fg(COLOR_DOWN),
                                 ));
                             } else {
                                 spans.push(Span::styled(
-                                    format!("{} ", truncated),
+                                    number_text,
                                     Style::default().fg(Color::White),
                                 ));
                             }
-
-                            // add mini bar
-                            spans.extend(make_bar(total, max_total, bar_width));
+                            spans.push(Span::raw(padding));
+                            spans.extend(make_bar(total, max_total, bar_region_width));
                             Line::from(spans)
                         } else {
                             let truncated = truncate_middle(text, width);
