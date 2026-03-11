@@ -7,9 +7,10 @@ use ratatui::{
 };
 
 // btop-inspired colors
-const COLOR_KEY: Color = Color::Rgb(137, 180, 250);      // blue accent for keys
-const COLOR_DESC: Color = Color::Rgb(108, 112, 134);     // dim for descriptions
+const COLOR_KEY: Color = Color::Rgb(137, 180, 250);
+const COLOR_DESC: Color = Color::Rgb(108, 112, 134);
 const COLOR_BORDER: Color = Color::Rgb(98, 114, 164);
+const COLOR_FILTER: Color = Color::Rgb(249, 226, 175); // warm yellow for active filter
 
 pub struct HelpText {
     pub paused: bool,
@@ -31,7 +32,9 @@ impl HelpText {
                 Span::styled("█", Style::default().fg(COLOR_KEY)),
                 Span::styled("  (", Style::default().fg(COLOR_DESC)),
                 Span::styled("Esc", Style::default().fg(COLOR_KEY)),
-                Span::styled(" to cancel)", Style::default().fg(COLOR_DESC)),
+                Span::styled(" cancel │ ", Style::default().fg(COLOR_DESC)),
+                Span::styled("Enter", Style::default().fg(COLOR_KEY)),
+                Span::styled(" apply)", Style::default().fg(COLOR_DESC)),
             ];
             let paragraph = Paragraph::new(Line::from(spans)).alignment(Alignment::Left);
             frame.render_widget(paragraph, rect);
@@ -40,7 +43,19 @@ impl HelpText {
 
         let mut spans = vec![];
 
-        // key hints in btop style
+        // show active filter badge if filtering
+        if !self.search_query.is_empty() {
+            spans.push(Span::styled(" 󰈲 ", Style::default().fg(COLOR_FILTER).add_modifier(Modifier::BOLD)));
+            spans.push(Span::styled(
+                format!("\"{}\" ", &self.search_query),
+                Style::default().fg(COLOR_FILTER).add_modifier(Modifier::BOLD),
+            ));
+            spans.push(Span::styled("(", Style::default().fg(COLOR_DESC)));
+            spans.push(Span::styled("Esc", Style::default().fg(COLOR_KEY)));
+            spans.push(Span::styled(" clear) ", Style::default().fg(COLOR_DESC)));
+            spans.push(Span::styled("│", Style::default().fg(COLOR_BORDER)));
+        }
+
         let add_hint = |spans: &mut Vec<Span>, key: &'static str, desc: &'static str| {
             spans.push(Span::styled(
                 format!(" {key}"),

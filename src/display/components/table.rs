@@ -27,8 +27,14 @@ const COLOR_DOWN: Color = Color::Rgb(137, 180, 250);      // blue for download
 const COLOR_PROCESS: Color = Color::Rgb(203, 166, 247);   // lavender
 const COLOR_DIM: Color = Color::Rgb(108, 112, 134);       // dimmed text
 
-/// The displayed layout choice of a table.
-/// Each value in the array is the width of each column.
+// gradient colors for bandwidth bars (low → mid → high)
+const BAR_LOW: Color = Color::Rgb(166, 209, 137);         // green
+const BAR_MID: Color = Color::Rgb(249, 226, 175);         // yellow
+const BAR_HIGH: Color = Color::Rgb(243, 139, 168);        // red/pink
+
+// block chars for bars
+const BAR_CHARS: &[char] = &[' ', '▏', '▎', '▍', '▌', '▋', '▊', '▉', '█'];
+
 #[derive(Copy, Clone, Debug)]
 pub enum DisplayLayout {
     C2([u16; 2]),
@@ -151,12 +157,21 @@ impl TableData {
             Self::C4(inner) => inner.column_selector.as_ref(),
         }
     }
+
+    fn bandwidth_values(&self) -> &[(f64, f64)] {
+        match self {
+            Self::C3(inner) => &inner.bandwidth_values,
+            Self::C4(inner) => &inner.bandwidth_values,
+        }
+    }
 }
 
 #[derive(Clone, Debug)]
 struct NColsTableData<const C: usize> {
     column_names: [&'static str; C],
     rows: Vec<[String; C]>,
+    /// Raw upload/download bytes per row for bar rendering
+    bandwidth_values: Vec<(f64, f64)>,
     #[debug("Rc</* function pointer */>")]
     column_selector: Rc<ColumnSelectorFn>,
 }
@@ -169,6 +184,50 @@ pub struct Table {
     icon: &'static str,
     width_cutoffs: Vec<(u16, DisplayLayout)>,
     data: TableData,
+}
+
+/// Build a bandwidth bar with gradient color
+fn make_bar(value: f64, max_value: f64, width: u16) -> Vec<Span<'static>> {
+    if width < 3 {
+        return vec![];
+    }
+    let bar_width = (width as usize).saturating_sub(1);
+    let ratio = if max_value > 0.0 {
+        (value / max_value).min(1.0)
+    } else {
+        0.0
+    };
+
+    let filled_exact = ratio * bar_width as f64;
+    let filled_full = filled_exact as usize;
+    let partial_idx = ((filled_exact - filled_full as f64) * 8.0) as usize;
+
+    let color = if ratio < 0.33 {
+        BAR_LOW
+    } else if ratio < 0.66 {
+        BAR_MID
+    } else {
+        BAR_HIGH
+    };
+
+    let mut filled_part = String::new();
+    for _ in 0..filled_full.min(bar_width) {
+        filled_part.push('█');
+    }
+    if filled_full < bar_width && partial_idx > 0 {
+        filled_part.push(BAR_CHARS[partial_idx]);
+    }
+
+    let filled_chars = filled_part.chars().count();
+    let mut empty_part = String::new();
+    for _ in filled_chars..bar_width {
+        empty_part.push('░');
+    }
+
+    vec![
+        Span::styled(filled_part, Style::default().fg(color)),
+        Span::styled(empty_part, Style::default().fg(Color::Rgb(45, 45, 60))),
+    ]
 }
 
 impl Table {
@@ -193,10 +252,15 @@ impl Table {
                 "Rate (Up / Down)"
             },
         ];
+        let mut bandwidth_values = Vec::new();
         let rows = state
             .connections
             .iter()
             .map(|(connection, connection_data)| {
+                bandwidth_values.push((
+                    connection_data.total_bytes_uploaded as f64,
+                    connection_data.total_bytes_downloaded as f64,
+                ));
                 [
                     display_connection_string(
                         connection,
@@ -225,6 +289,7 @@ impl Table {
             data: NColsTableData {
                 column_names,
                 rows,
+                bandwidth_values,
                 column_selector,
             }
             .into(),
@@ -253,10 +318,15 @@ impl Table {
                 "Rate (Up / Down)"
             },
         ];
+        let mut bandwidth_values = Vec::new();
         let rows = state
             .processes
             .iter()
             .map(|(proc_info, data_for_process)| {
+                bandwidth_values.push((
+                    data_for_process.total_bytes_uploaded as f64,
+                    data_for_process.total_bytes_downloaded as f64,
+                ));
                 [
                     proc_info.name.to_string(),
                     proc_info.pid.to_string(),
@@ -282,6 +352,7 @@ impl Table {
             data: NColsTableData {
                 column_names,
                 rows,
+                bandwidth_values,
                 column_selector,
             }
             .into(),
@@ -312,10 +383,15 @@ impl Table {
                 "Rate (Up / Down)"
             },
         ];
+        let mut bandwidth_values = Vec::new();
         let rows = state
             .remote_addresses
             .iter()
             .map(|(remote_address, data_for_remote_address)| {
+                bandwidth_values.push((
+                    data_for_remote_address.total_bytes_uploaded as f64,
+                    data_for_remote_address.total_bytes_downloaded as f64,
+                ));
                 let remote_address = display_ip_or_host(*remote_address, ip_to_host);
                 [
                     remote_address,
@@ -341,6 +417,7 @@ impl Table {
             data: NColsTableData {
                 column_names,
                 rows,
+                bandwidth_values,
                 column_selector,
             }
             .into(),
@@ -355,7 +432,7 @@ impl Table {
                 .rev()
                 .find(|(cutoff, _)| rect.width > *cutoff)
                 .unwrap();
-            layout.compute_actual_widths(rect.width.saturating_sub(2)) // account for borders
+            layout.compute_actual_widths(rect.width.saturating_sub(2))
         };
 
         let columns_to_show = self.data.column_selector()(&computed_layout);
@@ -365,7 +442,6 @@ impl Table {
             .map(|i| self.data.column_names()[i])
             .collect();
 
-        // styled header row with warm orange
         let header_cells: Vec<Span> = column_names
             .iter()
             .map(|name| {
@@ -378,29 +454,85 @@ impl Table {
             })
             .collect();
 
-        // alternating row colors like btop
-        let tui_rows_iter = self
+        // find max bandwidth for bar scaling
+        let max_total: f64 = self
+            .data
+            .bandwidth_values()
+            .iter()
+            .map(|(up, down)| up + down)
+            .fold(0.0_f64, f64::max)
+            .max(1.0); // avoid div by zero
+
+        let last_col_idx = columns_to_show.len() - 1;
+
+        // build rows with bandwidth bars
+        let tui_rows: Vec<Row> = self
             .data
             .rows()
             .into_iter()
             .enumerate()
             .map(|(idx, row_data)| {
+                let (up, down) = self
+                    .data
+                    .bandwidth_values()
+                    .get(idx)
+                    .copied()
+                    .unwrap_or((0.0, 0.0));
+                let total = up + down;
+
                 let shown_columns_data = columns_to_show.iter().copied().map(|i| &row_data[i]);
                 let column_widths = computed_layout.iter().copied();
-                let cells: Vec<Span> = shown_columns_data
+                let cells: Vec<Line> = shown_columns_data
                     .zip_eq(column_widths)
                     .enumerate()
                     .map(|(col_idx, (text, width))| {
-                        let truncated = truncate_middle(text, width);
-                        let color = if col_idx == columns_to_show.len() - 1 {
-                            // bandwidth column: color up/down differently
-                            Color::White
-                        } else if col_idx == 0 {
-                            COLOR_PROCESS
+                        if col_idx == last_col_idx && width >= 20 {
+                            // bandwidth column: bar + numbers
+                            let bar_width = (width / 3).max(4);
+                            let text_width = width.saturating_sub(bar_width + 1);
+
+                            let truncated = truncate_middle(text, text_width);
+                            let mut spans = vec![
+                                Span::styled(
+                                    format!("▲ "),
+                                    Style::default().fg(COLOR_UP),
+                                ),
+                            ];
+
+                            // split up/down text
+                            let parts: Vec<&str> = truncated.splitn(2, " / ").collect();
+                            if parts.len() == 2 {
+                                spans.push(Span::styled(
+                                    parts[0].to_string(),
+                                    Style::default().fg(COLOR_UP),
+                                ));
+                                spans.push(Span::styled(
+                                    " ▼ ",
+                                    Style::default().fg(COLOR_DOWN),
+                                ));
+                                spans.push(Span::styled(
+                                    format!("{} ", parts[1]),
+                                    Style::default().fg(COLOR_DOWN),
+                                ));
+                            } else {
+                                spans.push(Span::styled(
+                                    format!("{} ", truncated),
+                                    Style::default().fg(Color::White),
+                                ));
+                            }
+
+                            // add mini bar
+                            spans.extend(make_bar(total, max_total, bar_width));
+                            Line::from(spans)
                         } else {
-                            COLOR_DIM
-                        };
-                        Span::styled(truncated, Style::default().fg(color))
+                            let truncated = truncate_middle(text, width);
+                            let color = if col_idx == 0 {
+                                COLOR_PROCESS
+                            } else {
+                                COLOR_DIM
+                            };
+                            Line::from(Span::styled(truncated, Style::default().fg(color)))
+                        }
                     })
                     .collect();
 
@@ -410,7 +542,8 @@ impl Table {
                     COLOR_ROW_ODD
                 };
                 Row::new(cells).style(Style::default().bg(bg))
-            });
+            })
+            .collect();
 
         let widths_constraints: Vec<_> = computed_layout
             .iter()
@@ -418,7 +551,6 @@ impl Table {
             .map(Constraint::Length)
             .collect();
 
-        // btop-style rounded border with colored title
         let title_line = Line::from(vec![
             Span::styled(
                 format!(" {} ", self.icon),
@@ -436,7 +568,7 @@ impl Table {
             .border_type(BorderType::Rounded)
             .border_style(Style::default().fg(COLOR_BORDER));
 
-        let table = ratatui::widgets::Table::new(tui_rows_iter, widths_constraints)
+        let table = ratatui::widgets::Table::new(tui_rows, widths_constraints)
             .block(block)
             .header(
                 Row::new(header_cells)
