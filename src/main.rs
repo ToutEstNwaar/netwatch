@@ -198,6 +198,47 @@ where
                     };
                     let mut ui = ui.lock().unwrap();
 
+                    // search mode: capture all key input
+                    if ui.search_active {
+                        match evt {
+                            Event::Key(KeyEvent {
+                                code: KeyCode::Esc,
+                                kind: KeyEventKind::Press,
+                                ..
+                            }) => {
+                                ui.search_active = false;
+                                ui.search_query.clear();
+                                display_handler.unpark();
+                            }
+                            Event::Key(KeyEvent {
+                                code: KeyCode::Enter,
+                                kind: KeyEventKind::Press,
+                                ..
+                            }) => {
+                                ui.search_active = false;
+                                display_handler.unpark();
+                            }
+                            Event::Key(KeyEvent {
+                                code: KeyCode::Backspace,
+                                kind: KeyEventKind::Press,
+                                ..
+                            }) => {
+                                ui.search_query.pop();
+                                display_handler.unpark();
+                            }
+                            Event::Key(KeyEvent {
+                                code: KeyCode::Char(c),
+                                kind: KeyEventKind::Press,
+                                ..
+                            }) => {
+                                ui.search_query.push(c);
+                                display_handler.unpark();
+                            }
+                            _ => (),
+                        }
+                        continue;
+                    }
+
                     match evt {
                         Event::Resize(_x, _y) if !raw_mode => {
                             let paused = paused.load(Ordering::SeqCst);
@@ -227,9 +268,19 @@ where
                             if crossterm::execute!(&mut stdout, terminal::LeaveAlternateScreen)
                                 .is_err()
                             {
-                                println!("Error could not leave alternte screen");
+                                println!("Error could not leave alternate screen");
                             };
                             break;
+                        }
+                        Event::Key(KeyEvent {
+                            modifiers: KeyModifiers::NONE,
+                            code: KeyCode::Char('/'),
+                            kind: KeyEventKind::Press,
+                            ..
+                        }) => {
+                            ui.search_active = true;
+                            ui.search_query.clear();
+                            display_handler.unpark();
                         }
                         Event::Key(KeyEvent {
                             modifiers: KeyModifiers::NONE,
