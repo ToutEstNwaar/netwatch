@@ -274,6 +274,18 @@ where
                         }
                         Event::Key(KeyEvent {
                             modifiers: KeyModifiers::NONE,
+                            code: KeyCode::Esc,
+                            kind: KeyEventKind::Press,
+                            ..
+                        }) => {
+                            // clear active filter
+                            if !ui.search_query.is_empty() {
+                                ui.search_query.clear();
+                                display_handler.unpark();
+                            }
+                        }
+                        Event::Key(KeyEvent {
+                            modifiers: KeyModifiers::NONE,
                             code: KeyCode::Char('/'),
                             kind: KeyEventKind::Press,
                             ..

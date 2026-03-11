@@ -33,54 +33,6 @@ pub struct Layout<'a> {
 }
 
 impl Layout<'_> {
-    fn progressive_split(&self, rect: Rect, splits: Vec<Direction>) -> Vec<Rect> {
-        splits
-            .into_iter()
-            .fold(vec![rect], |mut layout, direction| {
-                let last_rect = layout.pop().unwrap();
-                let halves = ratatui::layout::Layout::default()
-                    .direction(direction)
-                    .margin(0)
-                    .constraints([Constraint::Percentage(50), Constraint::Percentage(50)].as_ref())
-                    .split(last_rect);
-                layout.append(&mut halves.to_vec());
-                layout
-            })
-    }
-
-    fn build_two_children_layout(&self, rect: Rect) -> Vec<Rect> {
-        if rect.height < FIRST_HEIGHT_BREAKPOINT && rect.width < FIRST_WIDTH_BREAKPOINT {
-            vec![rect]
-        } else if rect.width < FIRST_WIDTH_BREAKPOINT {
-            self.progressive_split(rect, vec![Direction::Vertical])
-        } else {
-            self.progressive_split(rect, vec![Direction::Horizontal])
-        }
-    }
-
-    fn build_three_children_layout(&self, rect: Rect) -> Vec<Rect> {
-        if rect.height < FIRST_HEIGHT_BREAKPOINT && rect.width < FIRST_WIDTH_BREAKPOINT {
-            vec![rect]
-        } else if rect.height < FIRST_HEIGHT_BREAKPOINT {
-            self.progressive_split(rect, vec![Direction::Horizontal])
-        } else if rect.width < FIRST_WIDTH_BREAKPOINT {
-            self.progressive_split(rect, vec![Direction::Vertical])
-        } else {
-            let halves = ratatui::layout::Layout::default()
-                .direction(Direction::Vertical)
-                .margin(0)
-                .constraints([Constraint::Percentage(50), Constraint::Percentage(50)].as_ref())
-                .split(rect);
-            let top_quarters = ratatui::layout::Layout::default()
-                .direction(Direction::Horizontal)
-                .margin(0)
-                .constraints([Constraint::Percentage(50), Constraint::Percentage(50)].as_ref())
-                .split(halves[0]);
-
-            vec![top_quarters[0], top_quarters[1], halves[1]]
-        }
-    }
-
     fn build_layout(&self, rect: Rect) -> Vec<Rect> {
         if self.children.len() == 1 {
             vec![rect]
@@ -91,8 +43,65 @@ impl Layout<'_> {
         }
     }
 
+    fn build_two_children_layout(&self, rect: Rect) -> Vec<Rect> {
+        if rect.height < FIRST_HEIGHT_BREAKPOINT && rect.width < FIRST_WIDTH_BREAKPOINT {
+            vec![rect]
+        } else if rect.width < FIRST_WIDTH_BREAKPOINT {
+            // stack vertically, top gets 60%
+            let parts = ratatui::layout::Layout::default()
+                .direction(Direction::Vertical)
+                .constraints([Constraint::Percentage(60), Constraint::Percentage(40)].as_ref())
+                .split(rect);
+            vec![parts[0], parts[1]]
+        } else {
+            // side by side
+            let parts = ratatui::layout::Layout::default()
+                .direction(Direction::Horizontal)
+                .constraints([Constraint::Percentage(50), Constraint::Percentage(50)].as_ref())
+                .split(rect);
+            vec![parts[0], parts[1]]
+        }
+    }
+
+    fn build_three_children_layout(&self, rect: Rect) -> Vec<Rect> {
+        if rect.height < FIRST_HEIGHT_BREAKPOINT && rect.width < FIRST_WIDTH_BREAKPOINT {
+            // too small, show only first
+            vec![rect]
+        } else if rect.height < FIRST_HEIGHT_BREAKPOINT {
+            // not enough height, show 2 side by side
+            let parts = ratatui::layout::Layout::default()
+                .direction(Direction::Horizontal)
+                .constraints([Constraint::Percentage(50), Constraint::Percentage(50)].as_ref())
+                .split(rect);
+            vec![parts[0], parts[1]]
+        } else if rect.width < FIRST_WIDTH_BREAKPOINT {
+            // not enough width, stack vertically with processes getting more space
+            let parts = ratatui::layout::Layout::default()
+                .direction(Direction::Vertical)
+                .constraints([
+                    Constraint::Percentage(45),
+                    Constraint::Percentage(30),
+                    Constraint::Percentage(25),
+                ].as_ref())
+                .split(rect);
+            vec![parts[0], parts[1], parts[2]]
+        } else {
+            // full layout: processes on top (55%), connections + remotes split bottom
+            let vert = ratatui::layout::Layout::default()
+                .direction(Direction::Vertical)
+                .constraints([Constraint::Percentage(55), Constraint::Percentage(45)].as_ref())
+                .split(rect);
+            let bottom = ratatui::layout::Layout::default()
+                .direction(Direction::Horizontal)
+                .constraints([Constraint::Percentage(55), Constraint::Percentage(45)].as_ref())
+                .split(vert[1]);
+
+            vec![vert[0], bottom[0], bottom[1]]
+        }
+    }
+
     pub fn render(&self, frame: &mut Frame, rect: Rect, table_cycle_offset: usize) {
-        // dark background like btop
+        // dark background
         let bg = Block::default().style(Style::default().bg(Color::Rgb(24, 24, 37)));
         frame.render_widget(bg, rect);
 
